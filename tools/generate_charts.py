@@ -46,6 +46,7 @@ KNOWN_DEVICE_LABELS: Dict[str, Tuple[str, str]] = {
     "brick": ("TrimUI Brick", "PowerVR"),
     "tg5040": ("TrimUI tg5040", "PowerVR"),
     "tg5050": ("TrimUI tg5050", "Mali"),
+    "my355": ("Miyoo Flip", "Mali-G52"),
 }
 
 CORE_PROFILES = [
