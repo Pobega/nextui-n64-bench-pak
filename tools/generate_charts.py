@@ -421,9 +421,7 @@ def chart_overview_pacing(devices: List[Dict[str, Any]], out_path: Path) -> None
     panel_h = 78 + 34 + row_h * len(CORE_PROFILES)
 
     img_tmp, draw_tmp = new_canvas(width, 200)
-    legend_items = [(d["color"], d["short_label"]) for d in devices] + [
-        (COLOR_WARN, "GPU Driver Stutter Outlier (>500 missed)")
-    ]
+    legend_items = [(d["color"], d["short_label"]) for d in devices]
     leg_h = draw_legend(draw_tmp, 32, 92, width, legend_items)
     panel_y0 = 92 + leg_h + 10
     height = panel_y0 + panel_h + 24
@@ -433,7 +431,7 @@ def chart_overview_pacing(devices: List[Dict[str, Any]], out_path: Path) -> None
         draw,
         width,
         "Real-Gameplay Frame Pacing & Smoothness",
-        "VSync ON (paced gameplay). Red bars highlight GPU driver stutter outliers (>500 missed VSyncs).",
+        "VSync ON (paced gameplay). Asterisk (*) marks each device's best performer.",
     )
     draw_legend(draw, 32, 92, width, legend_items)
 
@@ -460,7 +458,6 @@ def chart_overview_pacing(devices: List[Dict[str, Any]], out_path: Path) -> None
         miss_max,
         miss_ticks,
         lambda v: f"{int(round(v))}",
-        warn_thresh=500,
         lower_is_better=True,
     )
     draw_grouped_barh_panel(
@@ -744,9 +741,7 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
     s2_ids, _, s2_full, _ = stress_2
 
     img_tmp, draw_tmp = new_canvas(width, 200)
-    legend_items = [(d["color"], d["short_label"]) for d in devices] + [
-        (COLOR_WARN, "Severe Pacing Regression")
-    ]
+    legend_items = [(d["color"], d["short_label"]) for d in devices]
     leg_h = draw_legend(draw_tmp, 32, 92, width, legend_items)
     panel_y0 = 92 + leg_h + 10
     height = panel_y0 + panel_h + 24
@@ -756,7 +751,7 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
         draw,
         width,
         f"Real-Gameplay Stress Spotlight: {s1_full} & {s2_full}",
-        "VSync ON (paced 60 Hz gameplay @ 320×240). Highlights the most demanding games' pacing regressions and frame-time spikes.",
+        "VSync ON (paced gameplay @ 320×240). Asterisk (*) marks each device's best performer; parentheses note worst frame-time spikes.",
     )
     draw_legend(draw, 32, 92, width, legend_items)
 
@@ -794,7 +789,7 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
         panel_w,
         panel_h,
         f"{s1_full} — Real Gameplay Paced VI FPS",
-        "Higher is better (60 = full speed) · Red marks severe pacing drops",
+        "Higher is better (60 = full speed) · Parentheses show max frame-time spike",
         labels,
         g1_vals,
         colors,
@@ -803,7 +798,6 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
         lambda v: f"{v:.0f}" if isinstance(v, int) else f"{v:.1f}",
         ref_x=60,
         ref_label="60 Full",
-        warn_thresh=52.0,
         lower_is_better=False,
         annotations=g1_annots,
     )
@@ -821,7 +815,6 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
         g2_max,
         g2_ticks,
         lambda v: f"{int(round(v))}",
-        warn_thresh=200,
         lower_is_better=True,
     )
     finish_canvas(img, out_path)
