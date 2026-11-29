@@ -31,6 +31,8 @@ DEVICE_PALETTE = [
     "#60a5fa",
     "#34d399",
 ]
+COLOR_GOOD = "#3fb950"
+COLOR_AMBER = "#d29922"
 COLOR_WARN = "#f85149"
 COLOR_NON_RICE_WINNER = "#facc15"
 
@@ -245,6 +247,7 @@ def draw_grouped_barh_panel(
     val_fmt: Callable[[float], str],
     ref_x: Optional[float] = None,
     ref_label: Optional[str] = None,
+    ref_lines: Optional[Sequence[Tuple[float, str, str]]] = None,
     warn_thresh: Optional[float] = None,
     lower_is_better: bool = False,
     annotations: Optional[Dict[Tuple[int, int], str]] = None,
@@ -287,13 +290,20 @@ def draw_grouped_barh_panel(
         tw = tb[2] - tb[0]
         draw.text((tx - tw // 2, s(plot_y1 + 7)), t_str, font=f_tick, fill=TEXT_DIM)
 
-    if ref_x is not None and ref_x <= x_max:
-        rx = map_x(ref_x)
-        draw_dashed_vline(draw, rx, s(plot_y0 - 4), s(plot_y1), REF_LINE, dash=5, gap=4, width=1.5)
-        if ref_label:
-            rb = draw.textbbox((0, 0), ref_label, font=f_ref)
+    all_refs: List[Tuple[float, str, str]] = list(ref_lines or [])
+    if ref_x is not None:
+        all_refs.append((ref_x, ref_label or "", REF_LINE))
+
+    for rx_val, r_lbl, r_col in all_refs:
+        if rx_val > x_max:
+            continue
+        rx = map_x(rx_val)
+        draw_dashed_vline(draw, rx, s(plot_y0 - 4), s(plot_y1), r_col, dash=5, gap=4, width=1.5)
+        if r_lbl:
+            rb = draw.textbbox((0, 0), r_lbl, font=f_ref)
             rw = rb[2] - rb[0]
-            draw.text((rx - rw // 2, s(plot_y0 - 18)), ref_label, font=f_ref, fill=TEXT_MUTED)
+            lbl_col = TEXT_MUTED if r_col == REF_LINE else r_col
+            draw.text((rx - rw // 2, s(plot_y0 - 18)), r_lbl, font=f_ref, fill=lbl_col)
 
     n_rows = len(labels)
     n_dev = max(1, len(series_vals))
@@ -458,6 +468,7 @@ def chart_overview_pacing(devices: List[Dict[str, Any]], out_path: Path) -> None
         miss_max,
         miss_ticks,
         lambda v: f"{int(round(v))}",
+        ref_lines=[(500, "500 Stutter", COLOR_WARN)],
         lower_is_better=True,
     )
     draw_grouped_barh_panel(
@@ -474,6 +485,7 @@ def chart_overview_pacing(devices: List[Dict[str, Any]], out_path: Path) -> None
         low_max,
         low_ticks,
         lambda v: f"{v:.0f}" if isinstance(v, int) else f"{v:.1f}",
+        ref_lines=[(30, "30 Smooth", COLOR_GOOD)],
         lower_is_better=False,
     )
     finish_canvas(img, out_path)
@@ -796,8 +808,7 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
         68,
         [0, 15, 30, 45, 60],
         lambda v: f"{v:.0f}" if isinstance(v, int) else f"{v:.1f}",
-        ref_x=60,
-        ref_label="60 Full",
+        ref_lines=[(50, "50 Min", COLOR_AMBER), (60, "60 Full", COLOR_GOOD)],
         lower_is_better=False,
         annotations=g1_annots,
     )
@@ -815,6 +826,7 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
         g2_max,
         g2_ticks,
         lambda v: f"{int(round(v))}",
+        ref_lines=[(100, "100 Smooth", COLOR_GOOD), (200, "200 Choppy", COLOR_WARN)],
         lower_is_better=True,
     )
     finish_canvas(img, out_path)
