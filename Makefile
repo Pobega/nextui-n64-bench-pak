@@ -94,8 +94,8 @@ benchctl-$(1): src/benchctl.c
 		-v $$(CURDIR):/workspace:rw \
 		ghcr.io/loveretro/$(1)-toolchain:latest \
 		bash -euc '\
-			/opt/aarch64-nextui-linux-gnu/bin/aarch64-nextui-linux-gnu-gcc -std=c99 -O2 -Wall -Wextra -Werror \
-				/workspace/src/benchctl.c -o /workspace/build/bin/$(1)/benchctl && \
+			/opt/aarch64-nextui-linux-gnu/bin/aarch64-nextui-linux-gnu-gcc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror \
+				/workspace/src/benchctl.c -lz -o /workspace/build/bin/$(1)/benchctl && \
 			/opt/aarch64-nextui-linux-gnu/bin/aarch64-nextui-linux-gnu-strip --strip-unneeded /workspace/build/bin/$(1)/benchctl && \
 			chmod 0755 /workspace/build/bin/$(1)/benchctl \
 		'

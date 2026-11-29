@@ -12,6 +12,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
+#include <zlib.h>
 
 #define MAX_PROFILES       64
 #define MAX_TIERS          16
@@ -1687,9 +1689,260 @@ static int cmd_aggregate(int argc, char **argv) {
 	return 0;
 }
 
+#define TAR_BLOCK_SIZE     512
+#define TAR_NAME_MAX       100
+#define TAR_PREFIX_MAX     155
+#define TAR_IO_BUF_SIZE    16384
+#define TAR_DIR_MODE       0755
+#define TAR_FILE_MODE      0644
+
+static int gz_write_all(gzFile gz, const void *buf, size_t len) {
+	const unsigned char *ptr = (const unsigned char *)buf;
+	while (len > 0) {
+		unsigned int chunk = len > 65536u ? 65536u : (unsigned int)len;
+		int wrote = gzwrite(gz, ptr, chunk);
+		if (wrote <= 0) return -1;
+		ptr += (size_t)wrote;
+		len -= (size_t)wrote;
+	}
+	return 0;
+}
+
+static int tar_split_path(const char *rel_path, char *prefix_out, char *name_out) {
+	size_t len = strlen(rel_path);
+	if (len == 0) return -1;
+	if (len < TAR_NAME_MAX) {
+		prefix_out[0] = '\0';
+		memcpy(name_out, rel_path, len + 1);
+		return 0;
+	}
+	const char *split = NULL;
+	for (size_t i = 0; i < len; i++) {
+		if (rel_path[i] == '/' && i <= TAR_PREFIX_MAX && (len - i - 1) < TAR_NAME_MAX && (len - i - 1) > 0) {
+			split = rel_path + i;
+		}
+	}
+	if (!split) return -1;
+	size_t plen = (size_t)(split - rel_path);
+	size_t nlen = len - plen - 1;
+	memcpy(prefix_out, rel_path, plen);
+	prefix_out[plen] = '\0';
+	memcpy(name_out, split + 1, nlen + 1);
+	return 0;
+}
+
+static void tar_write_octal(unsigned char *dst, size_t width, uint64_t val) {
+	dst[width - 1] = '\0';
+	for (size_t i = width - 1; i > 0; i--) {
+		dst[i - 1] = (unsigned char)('0' + (val & 7u));
+		val >>= 3;
+	}
+}
+
+static int tar_write_header(gzFile gz, const char *rel_path, char typeflag, uint64_t size, time_t mtime) {
+	unsigned char hdr[TAR_BLOCK_SIZE];
+	char prefix[TAR_PREFIX_MAX + 1];
+	char name[TAR_NAME_MAX + 1];
+
+	if (tar_split_path(rel_path, prefix, name) != 0) {
+		fprintf(stderr, "benchctl bundle: archive path too long: %s\n", rel_path);
+		return -1;
+	}
+
+	memset(hdr, 0, sizeof(hdr));
+	memcpy(hdr + 0, name, strlen(name));
+	tar_write_octal(hdr + 100, 8, typeflag == '5' ? TAR_DIR_MODE : TAR_FILE_MODE);
+	tar_write_octal(hdr + 108, 8, 0);
+	tar_write_octal(hdr + 116, 8, 0);
+	tar_write_octal(hdr + 124, 12, size);
+	tar_write_octal(hdr + 136, 12, (uint64_t)(mtime > 0 ? mtime : 0));
+	memset(hdr + 148, ' ', 8);
+	hdr[156] = (unsigned char)typeflag;
+	memcpy(hdr + 257, "ustar", 6);
+	memcpy(hdr + 263, "00", 2);
+	if (prefix[0]) {
+		memcpy(hdr + 345, prefix, strlen(prefix));
+	}
+
+	unsigned int chksum = 0;
+	for (size_t i = 0; i < TAR_BLOCK_SIZE; i++) chksum += hdr[i];
+	tar_write_octal(hdr + 148, 7, chksum);
+	hdr[155] = ' ';
+
+	return gz_write_all(gz, hdr, sizeof(hdr));
+}
+
+static int cmp_str_ptr(const void *a, const void *b) {
+	const char *sa = *(const char *const *)a;
+	const char *sb = *(const char *const *)b;
+	return strcmp(sa, sb);
+}
+
+static int tar_add_file(gzFile gz, const char *fs_path, const char *rel_path, const struct stat *st) {
+	FILE *fp = fopen(fs_path, "rb");
+	if (!fp) {
+		fprintf(stderr, "benchctl bundle: failed to open %s: %s\n", fs_path, strerror(errno));
+		return -1;
+	}
+
+	uint64_t fsize = (uint64_t)(st->st_size > 0 ? st->st_size : 0);
+	if (tar_write_header(gz, rel_path, '0', fsize, st->st_mtime) != 0) {
+		fclose(fp);
+		return -1;
+	}
+
+	unsigned char buf[TAR_IO_BUF_SIZE];
+	uint64_t remaining = fsize;
+	while (remaining > 0) {
+		size_t want = remaining > sizeof(buf) ? sizeof(buf) : (size_t)remaining;
+		size_t got = fread(buf, 1, want, fp);
+		if (got != want) {
+			fclose(fp);
+			return -1;
+		}
+		if (gz_write_all(gz, buf, got) != 0) {
+			fclose(fp);
+			return -1;
+		}
+		remaining -= got;
+	}
+	fclose(fp);
+
+	size_t rem = (size_t)(fsize % TAR_BLOCK_SIZE);
+	if (rem != 0) {
+		unsigned char pad[TAR_BLOCK_SIZE];
+		memset(pad, 0, sizeof(pad));
+		if (gz_write_all(gz, pad, TAR_BLOCK_SIZE - rem) != 0) return -1;
+	}
+	return 0;
+}
+
+static int tar_add_tree(gzFile gz, const char *fs_path, const char *rel_path) {
+	struct stat st;
+	if (lstat(fs_path, &st) != 0) return -1;
+
+	if (S_ISREG(st.st_mode)) {
+		return tar_add_file(gz, fs_path, rel_path, &st);
+	}
+	if (!S_ISDIR(st.st_mode)) {
+		return 0;
+	}
+
+	char dir_rel[MAX_PATH_LEN];
+	size_t rlen = strlen(rel_path);
+	if (rlen + 2 >= sizeof(dir_rel)) return -1;
+	snprintf(dir_rel, sizeof(dir_rel), "%s%s", rel_path, (rlen > 0 && rel_path[rlen - 1] == '/') ? "" : "/");
+	if (tar_write_header(gz, dir_rel, '5', 0, st.st_mtime) != 0) return -1;
+
+	DIR *dp = opendir(fs_path);
+	if (!dp) return -1;
+
+	char **names = NULL;
+	size_t count = 0;
+	size_t cap = 0;
+	struct dirent *de;
+	while ((de = readdir(dp)) != NULL) {
+		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+		if (count == cap) {
+			size_t ncap = cap ? cap * 2 : 32;
+			char **tmp = realloc(names, ncap * sizeof(char *));
+			if (!tmp) {
+				closedir(dp);
+				for (size_t i = 0; i < count; i++) free(names[i]);
+				free(names);
+				return -1;
+			}
+			names = tmp;
+			cap = ncap;
+		}
+		names[count] = strdup(de->d_name);
+		if (!names[count]) {
+			closedir(dp);
+			for (size_t i = 0; i < count; i++) free(names[i]);
+			free(names);
+			return -1;
+		}
+		count++;
+	}
+	closedir(dp);
+
+	if (count > 1) {
+		qsort(names, count, sizeof(char *), cmp_str_ptr);
+	}
+
+	int rc = 0;
+	for (size_t i = 0; i < count; i++) {
+		char child_fs[MAX_PATH_LEN];
+		char child_rel[MAX_PATH_LEN];
+		int n1 = snprintf(child_fs, sizeof(child_fs), "%s/%s", fs_path, names[i]);
+		int n2 = snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_path, names[i]);
+		if (n1 < 0 || (size_t)n1 >= sizeof(child_fs) || n2 < 0 || (size_t)n2 >= sizeof(child_rel)) {
+			rc = -1;
+			break;
+		}
+		if (tar_add_tree(gz, child_fs, child_rel) != 0) {
+			rc = -1;
+			break;
+		}
+	}
+
+	for (size_t i = 0; i < count; i++) free(names[i]);
+	free(names);
+	return rc;
+}
+
+static int cmd_bundle(int argc, char **argv) {
+	if (argc < 5) {
+		fprintf(stderr, "Usage: benchctl bundle <parent_dir> <entry_name> <output_tar_gz>\n");
+		return 1;
+	}
+	const char *parent_dir = argv[2];
+	const char *entry_name = argv[3];
+	const char *out_path = argv[4];
+
+	if (!entry_name[0] || strchr(entry_name, '/') != NULL ||
+	    strcmp(entry_name, ".") == 0 || strcmp(entry_name, "..") == 0) {
+		fprintf(stderr, "benchctl bundle: invalid entry_name: %s\n", entry_name);
+		return 1;
+	}
+
+	char src_path[MAX_PATH_LEN];
+	char tmp_path[MAX_PATH_LEN];
+	int n1 = snprintf(src_path, sizeof(src_path), "%s/%s", parent_dir, entry_name);
+	int n2 = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", out_path);
+	if (n1 < 0 || (size_t)n1 >= sizeof(src_path) || n2 < 0 || (size_t)n2 >= sizeof(tmp_path)) {
+		fprintf(stderr, "benchctl bundle: path too long\n");
+		return 1;
+	}
+
+	gzFile gz = gzopen(tmp_path, "wb6");
+	if (!gz) {
+		fprintf(stderr, "benchctl bundle: failed to create %s\n", tmp_path);
+		return 1;
+	}
+
+	int rc = tar_add_tree(gz, src_path, entry_name);
+	if (rc == 0) {
+		unsigned char eof_blocks[TAR_BLOCK_SIZE * 2];
+		memset(eof_blocks, 0, sizeof(eof_blocks));
+		rc = gz_write_all(gz, eof_blocks, sizeof(eof_blocks));
+	}
+
+	if (gzclose(gz) != Z_OK || rc != 0) {
+		unlink(tmp_path);
+		return 1;
+	}
+
+	if (rename(tmp_path, out_path) != 0) {
+		unlink(tmp_path);
+		return 1;
+	}
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	if (argc < 2) {
-		fprintf(stderr, "Usage: benchctl <list-tiers|list-profiles|list-scenarios|preflight|record-plan|genstate-plan|plan|aggregate> ...\n");
+		fprintf(stderr, "Usage: benchctl <list-tiers|list-profiles|list-scenarios|preflight|record-plan|genstate-plan|plan|aggregate|bundle> ...\n");
 		return 1;
 	}
 	if (strcmp(argv[1], "list-tiers") == 0 && argc >= 4)
@@ -1708,6 +1961,8 @@ int main(int argc, char **argv) {
 		return cmd_plan(argc, argv);
 	if (strcmp(argv[1], "aggregate") == 0)
 		return cmd_aggregate(argc, argv);
+	if (strcmp(argv[1], "bundle") == 0)
+		return cmd_bundle(argc, argv);
 
 	fprintf(stderr, "Unknown command or missing args: %s\n", argv[1]);
 	return 1;

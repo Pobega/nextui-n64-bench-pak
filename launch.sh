@@ -121,8 +121,13 @@ bundle_run_dir() {
 
 	bundle_name="N64Bench_${PLATFORM}_${run_base}.tar.gz"
 	bundle_path="$RESULTS_ROOT/$bundle_name"
-	if ! (cd "$RESULTS_ROOT" && tar -czf "$bundle_path" "$run_base"); then
-		return 1
+	if ! "$BENCHCTL" bundle "$RESULTS_ROOT" "$run_base" "$bundle_path"; then
+		if ! (cd "$RESULTS_ROOT" && tar -czf "$bundle_path" "$run_base" 2>/dev/null); then
+			if ! (cd "$RESULTS_ROOT" && tar -cf - "$run_base" 2>/dev/null | gzip -c > "${bundle_path}.tmp" && mv -f "${bundle_path}.tmp" "$bundle_path"); then
+				rm -f "${bundle_path}.tmp" "$bundle_path"
+				return 1
+			fi
+		fi
 	fi
 	LAST_BUNDLE_PATH="$bundle_path"
 
