@@ -52,13 +52,23 @@ KNOWN_DEVICE_LABELS: Dict[str, Tuple[str, str]] = {
     "my355": ("Miyoo Flip", "Mali-G52"),
 }
 
-CORE_PROFILES = [
+CORE_PROFILES: List[Tuple[str, str, Optional[str]]] = [
     ("ReARMed · Rice", "rearmed-rice-240p", "rearmed-rice-480p"),
     ("ParaLLEl · Glide64", "parallel-glide64-240p", "parallel-glide64-480p"),
     ("ReARMed · gles2n64", "rearmed-gles2n64-240p", "rearmed-gles2n64-480p"),
     ("ParaLLEl · Rice", "parallel-rice-240p", "parallel-rice-480p"),
     ("ReARMed · Glide64", "rearmed-glide64-240p", "rearmed-glide64-480p"),
+    ("armN64 · GL", "armn64-gl-240p", "armn64-gl-480p"),
+    ("armN64 · CPU", "armn64-cpu-240p", None),
 ]
+
+
+def resolve_active_profiles(
+    devices: List[Dict[str, Any]],
+) -> List[Tuple[str, str, Optional[str]]]:
+    seen_pids = {str(r.get("profile_id") or "") for d in devices for r in d.get("runs", [])}
+    active = [p for p in CORE_PROFILES if p[1] in seen_pids or (p[2] and p[2] in seen_pids)]
+    return active or CORE_PROFILES[:5]
 
 MAX_HEATMAP_COLS = 7
 HEATMAP_HDR_H = 42
@@ -187,17 +197,23 @@ def build_device_label(data: Dict[str, Any], idx: int, custom_labels: Optional[L
     return base_name
 
 
-def avg_metric(runs: List[Dict[str, Any]], pid: str, mode: str, field: str) -> float:
+def avg_metric(runs: List[Dict[str, Any]], pid: Optional[str], mode: str, field: str) -> Optional[float]:
+    if not pid:
+        return None
     vals = [float(r[field]) for r in runs if r.get("profile_id") == pid and r.get("mode") == mode and field in r]
-    return sum(vals) / len(vals) if vals else 0.0
+    return sum(vals) / len(vals) if vals else None
 
 
-def sum_metric(runs: List[Dict[str, Any]], pid: str, mode: str, field: str) -> float:
+def sum_metric(runs: List[Dict[str, Any]], pid: Optional[str], mode: str, field: str) -> Optional[float]:
+    if not pid:
+        return None
     vals = [float(r[field]) for r in runs if r.get("profile_id") == pid and r.get("mode") == mode and field in r]
-    return sum(vals)
+    return sum(vals) if vals else None
 
 
-def get_run(runs: List[Dict[str, Any]], sid: str, pid: str, mode: str) -> Optional[Dict[str, Any]]:
+def get_run(runs: List[Dict[str, Any]], sid: str, pid: Optional[str], mode: str) -> Optional[Dict[str, Any]]:
+    if not pid:
+        return None
     for r in runs:
         if r.get("scenario_id") == sid and r.get("profile_id") == pid and r.get("mode") == mode:
             return r
@@ -207,9 +223,11 @@ def get_run(runs: List[Dict[str, Any]], sid: str, pid: str, mode: str) -> Option
 def get_game_run(
     runs: List[Dict[str, Any]],
     sid_candidates: Sequence[str],
-    pid: str,
+    pid: Optional[str],
     mode: str,
 ) -> Optional[Dict[str, Any]]:
+    if not pid:
+        return None
     for sid in sid_candidates:
         found = get_run(runs, sid, pid, mode)
         if found is not None:
@@ -218,11 +236,11 @@ def get_game_run(
 
 
 def compute_axis_scale(
-    values_matrix: Sequence[Sequence[float]],
+    values_matrix: Sequence[Sequence[Optional[float]]],
     default_max: float,
     step: int,
 ) -> Tuple[float, List[int]]:
-    peak = max((v for row in values_matrix for v in row), default=0.0)
+    peak = max((v for row in values_matrix for v in row if v is not None), default=0.0)
     x_max = max(default_max, float(math.ceil((peak * 1.15) / step) * step))
     ticks = list(range(0, int(x_max) + 1, step))
     if len(ticks) > 7:
@@ -312,10 +330,13 @@ def draw_grouped_barh_panel(
     bar_h = max(6.0, min(18.0, (row_h - 12.0 - (n_dev - 1) * bar_gap) / n_dev))
     group_h = n_dev * bar_h + (n_dev - 1) * bar_gap
 
-    best_per_dev = [
-        (min(vals) if lower_is_better else max(vals)) if vals else 0.0
-        for vals in series_vals
-    ]
+    best_per_dev: List[Optional[float]] = []
+    for vals in series_vals:
+        valid = [v for v in vals if v is not None]
+        if valid:
+            best_per_dev.append(min(valid) if lower_is_better else max(valid))
+        else:
+            best_per_dev.append(None)
 
     for i, lbl in enumerate(labels):
         cy = plot_y0 + (i + 0.5) * row_h
@@ -330,6 +351,15 @@ def draw_grouped_barh_panel(
         group_y0 = cy - group_h / 2.0
         for d_idx, vals in enumerate(series_vals):
             v = vals[i]
+            by0 = group_y0 + d_idx * (bar_h + bar_gap)
+            by1 = by0 + bar_h
+            if v is None:
+                tb = draw.textbbox((0, 0), "—", font=f_val)
+                tx = s(plot_x0) + s(7)
+                ty = s((by0 + by1) / 2) - (tb[3] - tb[1]) // 2
+                draw.text((tx, ty), "—", font=f_val, fill=TEXT_DIM)
+                continue
+
             color = series_colors[d_idx]
             is_warn = False
             if warn_thresh is not None:
@@ -337,17 +367,17 @@ def draw_grouped_barh_panel(
                     color = COLOR_WARN
                     is_warn = True
 
-            by0 = group_y0 + d_idx * (bar_h + bar_gap)
-            by1 = by0 + bar_h
             bx1 = max(s(plot_x0 + 3), map_x(v))
             draw.rounded_rectangle([s(plot_x0), s(by0), bx1, s(by1)], radius=s(3), fill=color)
 
             txt = val_fmt(v)
+            best_v = best_per_dev[d_idx]
+            is_best = best_v is not None and v == best_v and (lower_is_better or v > 0)
             if annotations and (d_idx, i) in annotations:
                 txt += f" {annotations[(d_idx, i)]}"
-            elif v == best_per_dev[d_idx] and v > 0:
+            elif is_best:
                 txt += " *"
-            txt_col = TEXT_MAIN if (v == best_per_dev[d_idx] or is_warn) else TEXT_MUTED
+            txt_col = TEXT_MAIN if (is_best or is_warn) else TEXT_MUTED
             tb = draw.textbbox((0, 0), txt, font=f_val)
             tx = bx1 + s(7)
             ty = s((by0 + by1) / 2) - (tb[3] - tb[1]) // 2
@@ -360,8 +390,9 @@ def draw_grouped_barh_panel(
 def chart_overview_speed(devices: List[Dict[str, Any]], out_path: Path) -> None:
     width = 1180
     n_dev = len(devices)
+    active_profiles = resolve_active_profiles(devices)
     row_h = max(46, 20 + n_dev * 16)
-    panel_h = 78 + 34 + row_h * len(CORE_PROFILES)
+    panel_h = 78 + 34 + row_h * len(active_profiles)
 
     img_tmp, draw_tmp = new_canvas(width, 200)
     legend_items = [(d["color"], d["label"]) for d in devices]
@@ -380,9 +411,9 @@ def chart_overview_speed(devices: List[Dict[str, Any]], out_path: Path) -> None:
     )
     draw_legend(draw, 32, 92, width, legend_items)
 
-    labels = [p[0] for p in CORE_PROFILES]
-    vals_240 = [[avg_metric(d["runs"], p[1], "uncapped", "speed_pct") for p in CORE_PROFILES] for d in devices]
-    vals_480 = [[avg_metric(d["runs"], p[2], "uncapped", "speed_pct") for p in CORE_PROFILES] for d in devices]
+    labels = [p[0] for p in active_profiles]
+    vals_240 = [[avg_metric(d["runs"], p[1], "uncapped", "speed_pct") for p in active_profiles] for d in devices]
+    vals_480 = [[avg_metric(d["runs"], p[2], "uncapped", "speed_pct") for p in active_profiles] for d in devices]
     colors = [d["color"] for d in devices]
     x_max, ticks = compute_axis_scale(vals_240 + vals_480, 240.0, 50)
 
@@ -427,8 +458,9 @@ def chart_overview_speed(devices: List[Dict[str, Any]], out_path: Path) -> None:
 def chart_overview_pacing(devices: List[Dict[str, Any]], out_path: Path) -> None:
     width = 1180
     n_dev = len(devices)
+    active_profiles = resolve_active_profiles(devices)
     row_h = max(46, 20 + n_dev * 16)
-    panel_h = 78 + 34 + row_h * len(CORE_PROFILES)
+    panel_h = 78 + 34 + row_h * len(active_profiles)
 
     img_tmp, draw_tmp = new_canvas(width, 200)
     legend_items = [(d["color"], d["short_label"]) for d in devices]
@@ -445,9 +477,9 @@ def chart_overview_pacing(devices: List[Dict[str, Any]], out_path: Path) -> None
     )
     draw_legend(draw, 32, 92, width, legend_items)
 
-    labels = [p[0] for p in CORE_PROFILES]
-    miss_240 = [[sum_metric(d["runs"], p[1], "paced", "missed_vsyncs") for p in CORE_PROFILES] for d in devices]
-    low1_480 = [[avg_metric(d["runs"], p[2], "paced", "fps_1pct_low") for p in CORE_PROFILES] for d in devices]
+    labels = [p[0] for p in active_profiles]
+    miss_240 = [[sum_metric(d["runs"], p[1], "paced", "missed_vsyncs") for p in active_profiles] for d in devices]
+    low1_480 = [[avg_metric(d["runs"], p[2], "paced", "fps_1pct_low") for p in active_profiles] for d in devices]
     colors = [d["color"] for d in devices]
 
     miss_max, miss_ticks = compute_axis_scale(miss_240, 800.0, 200)
@@ -535,9 +567,9 @@ def resolve_active_games(
     return active or list(GAME_SPECS)
 
 
-def compute_heatmap_block_height(num_games: int) -> int:
+def compute_heatmap_block_height(num_games: int, num_profiles: int) -> int:
     strips = max(1, math.ceil(num_games / MAX_HEATMAP_COLS))
-    strip_h = HEATMAP_STRIP_HDR_H + HEATMAP_ROW_H * len(CORE_PROFILES)
+    strip_h = HEATMAP_STRIP_HDR_H + HEATMAP_ROW_H * num_profiles
     return HEATMAP_HDR_H + strips * strip_h + max(0, strips - 1) * HEATMAP_STRIP_GAP + HEATMAP_CARD_PAD_BOTTOM
 
 
@@ -550,8 +582,9 @@ def draw_heatmap_block(
     accent_color: str,
     runs: List[Dict[str, Any]],
     active_games: Sequence[Tuple[Tuple[str, ...], str, str, str]],
+    active_profiles: Sequence[Tuple[str, str, Optional[str]]],
 ) -> int:
-    block_h = compute_heatmap_block_height(len(active_games))
+    block_h = compute_heatmap_block_height(len(active_games), len(active_profiles))
 
     draw.rounded_rectangle(
         [s(x0), s(y0), s(x0 + w), s(y0 + block_h)],
@@ -584,7 +617,7 @@ def draw_heatmap_block(
     gap = 8
     cell_w = (w - 32 - label_w - gap * (cols_for_width - 1)) / cols_for_width
     grid_x0 = x0 + 16 + label_w
-    strip_h = HEATMAP_STRIP_HDR_H + HEATMAP_ROW_H * len(CORE_PROFILES)
+    strip_h = HEATMAP_STRIP_HDR_H + HEATMAP_ROW_H * len(active_profiles)
 
     for s_idx, strip_games in enumerate(strips):
         strip_y0 = y0 + HEATMAP_HDR_H + s_idx * (strip_h + HEATMAP_STRIP_GAP)
@@ -604,7 +637,7 @@ def draw_heatmap_block(
         for c, (sids, _, _, _) in enumerate(strip_games):
             all_vals: List[Tuple[float, bool]] = []
             non_rice_vals: List[float] = []
-            for p in CORE_PROFILES:
+            for p in active_profiles:
                 run = get_game_run(runs, sids, p[1], "uncapped")
                 if run is None:
                     continue
@@ -622,7 +655,7 @@ def draw_heatmap_block(
                 col_best_is_rice[c] = False
             col_best_non_rice_240[c] = max(non_rice_vals) if non_rice_vals else -1.0
 
-        for r_idx, (plabel, p240, p480) in enumerate(CORE_PROFILES):
+        for r_idx, (plabel, p240, p480) in enumerate(active_profiles):
             ry = grid_y0 + r_idx * HEATMAP_ROW_H
             lb = draw.textbbox((0, 0), plabel, font=f_row)
             draw.text(
@@ -681,6 +714,7 @@ def draw_heatmap_block(
 def chart_heatmap_all_games(devices: List[Dict[str, Any]], out_path: Path) -> None:
     width = 1180
     active_games = resolve_active_games(devices)
+    active_profiles = resolve_active_profiles(devices)
     legend_items = [
         ("#5a1e24", "<100% (Too Slow)"),
         ("#4c3614", "100–129% (Tight)"),
@@ -692,7 +726,7 @@ def chart_heatmap_all_games(devices: List[Dict[str, Any]], out_path: Path) -> No
     leg_h = draw_legend(draw_tmp, 32, 92, width, legend_items)
     cur_y0 = 92 + leg_h + 10
 
-    block_h = compute_heatmap_block_height(len(active_games))
+    block_h = compute_heatmap_block_height(len(active_games), len(active_profiles))
     height = cur_y0 + len(devices) * block_h + max(0, len(devices) - 1) * HEATMAP_CARD_GAP + 28
     img, draw = new_canvas(width, height)
     draw_header(
@@ -705,7 +739,7 @@ def chart_heatmap_all_games(devices: List[Dict[str, Any]], out_path: Path) -> No
 
     cur_y = cur_y0
     for d in devices:
-        bh = draw_heatmap_block(draw, 32, cur_y, width - 64, d["label"], d["color"], d["runs"], active_games)
+        bh = draw_heatmap_block(draw, 32, cur_y, width - 64, d["label"], d["color"], d["runs"], active_games, active_profiles)
         cur_y += bh + HEATMAP_CARD_GAP
     finish_canvas(img, out_path)
 
@@ -744,8 +778,9 @@ def select_stress_games(
 def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> None:
     width = 1180
     n_dev = len(devices)
+    active_profiles = resolve_active_profiles(devices)
     row_h = max(48, 22 + n_dev * 16)
-    panel_h = 78 + 34 + row_h * len(CORE_PROFILES)
+    panel_h = 78 + 34 + row_h * len(active_profiles)
 
     active_games = resolve_active_games(devices)
     stress_1, stress_2 = select_stress_games(devices, active_games)
@@ -767,15 +802,15 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
     )
     draw_legend(draw, 32, 92, width, legend_items)
 
-    labels = [p[0] for p in CORE_PROFILES]
-    g1_vals: List[List[float]] = []
+    labels = [p[0] for p in active_profiles]
+    g1_vals: List[List[Optional[float]]] = []
     g1_annots: Dict[Tuple[int, int], str] = {}
-    g2_vals: List[List[float]] = []
+    g2_vals: List[List[Optional[float]]] = []
 
     for d_idx, d in enumerate(devices):
-        d_g1: List[float] = []
-        d_g2: List[float] = []
-        for p_idx, (_, p240, _) in enumerate(CORE_PROFILES):
+        d_g1: List[Optional[float]] = []
+        d_g2: List[Optional[float]] = []
+        for p_idx, (_, p240, _) in enumerate(active_profiles):
             r_g1 = get_game_run(d["runs"], s1_ids, p240, "paced")
             if r_g1 is not None:
                 vi = float(r_g1.get("vi_fps_avg", 0.0))
@@ -783,10 +818,10 @@ def chart_stress_spotlight(devices: List[Dict[str, Any]], out_path: Path) -> Non
                 if vi <= 52.0 and float(r_g1.get("frame_ms_max", 0.0)) >= 65.0:
                     g1_annots[(d_idx, p_idx)] = f"({float(r_g1['frame_ms_max']):.0f}ms)"
             else:
-                d_g1.append(0.0)
+                d_g1.append(None)
 
             r_g2 = get_game_run(d["runs"], s2_ids, p240, "paced")
-            d_g2.append(float(r_g2.get("missed_vsyncs", 0.0)) if r_g2 is not None else 0.0)
+            d_g2.append(float(r_g2.get("missed_vsyncs", 0.0)) if r_g2 is not None else None)
         g1_vals.append(d_g1)
         g2_vals.append(d_g2)
 
