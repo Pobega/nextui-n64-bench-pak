@@ -59,6 +59,7 @@ CORE_PROFILES: List[Tuple[str, str, Optional[str]]] = [
     ("ParaLLEl · Rice", "parallel-rice-240p", "parallel-rice-480p"),
     ("ReARMed · Glide64", "rearmed-glide64-240p", "rearmed-glide64-480p"),
     ("armN64 · GL", "armn64-gl-240p", "armn64-gl-480p"),
+    ("armN64 · Vulkan", "armn64-vk-240p", "armn64-vk-480p"),
     ("armN64 · CPU", "armn64-cpu-240p", None),
 ]
 
@@ -70,7 +71,7 @@ def resolve_active_profiles(
     active = [p for p in CORE_PROFILES if p[1] in seen_pids or (p[2] and p[2] in seen_pids)]
     return active or CORE_PROFILES[:5]
 
-MAX_HEATMAP_COLS = 7
+MAX_HEATMAP_COLS = 8
 HEATMAP_HDR_H = 42
 HEATMAP_STRIP_HDR_H = 36
 HEATMAP_ROW_H = 46

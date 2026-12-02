@@ -6,10 +6,10 @@ Automated, repeatable Nintendo 64 performance benchmark suite for **NextUI** (`t
 
 `N64Bench` is built for **apples-to-apples N64 performance comparisons** across NextUI handhelds, libretro cores, renderers, and resolutions:
 
-- Compares **Mupen64Plus-ReARMed**, **ParaLLEl-N64**, and **armN64** across `gles2n64`, `Rice`, `Glide64`, `armN64 GL`, and `armN64 CPU` at `320x240` and `640x480`.
+- Compares **Mupen64Plus-ReARMed**, **ParaLLEl-N64**, and **armN64** across `gles2n64`, `Rice`, `Glide64`, `armN64 GL`, `armN64 Vulkan` (automatically enabled on Vulkan-capable platforms such as `tg5040`), and `armN64 CPU` at `320x240` and `640x480`.
 - Runs through NextUI's real MinArch GLES/HWR video & audio pipeline, measuring both **Paced (VSync ON)** smoothness (`VI/s`, `1% low`, missed VSyncs, frame-time percentiles) and **Uncapped (VSync OFF)** raw headroom (`speed %`).
 - Uses **6 zero-input built-in in-game attract demos** with **deterministic frame-accurate on-device savestate generation** — every device cold-boots your ROMs to the exact same emulated N64 frame and produces bit-identical savestates (verified by SHA-256), so **no savestates need to be shared** and there is zero input drift between cores.
-- **Time & power:** First-time auto-generation takes ~2–3 minutes; the **Community Standard** suite (13 profiles × 6 games × paced/uncapped = 156 runs) runs unattended in **~40–45 minutes**. Already benchmarked a device on v0.1.x? Use **Run armN64 Only (Delta Suite)** (3 profiles × 6 games × paced/uncapped = 36 runs, **~10 minutes**) to capture just the new `armN64` numbers. Plug in a charger or start above 50% battery, and hold **MENU** anytime to abort cleanly.
+- **Time & power:** First-time auto-generation takes ~2–3 minutes; the **Community Standard** suite (13 profiles on GLES-only devices / 15 profiles on Vulkan-capable devices × 6 games × paced/uncapped) runs unattended in **~40–50 minutes**. Already benchmarked a device? Use **Run armN64 Vulkan Only (Delta)** (24 runs, **~6 minutes**, shown automatically on Vulkan-capable devices) or **Run armN64 Only (Delta Suite)** (**~10–15 minutes**) to append just the new `armN64` numbers. Plug in a charger or start above 50% battery, and hold **MENU** anytime to abort cleanly.
 
 ## Installing
 
@@ -48,7 +48,7 @@ Because deterministic savestate generation depends on exact game code and region
 
 1. Open **Tools → N64Bench** in NextUI.
 2. *(Optional)* Select **Check Setup** to confirm how many ROMs were detected (`6/6`), your SoC/NextUI version, and battery level. Missing savestates are normal on first launch (`will auto-generate`).
-3. Select **Run Community Benchmark (Recommended)** (full 156-run suite across ReARMed, ParaLLEl-N64, and armN64) — or **Run armN64 Only (Delta Suite)** (36 runs, ~10 min, ideal for devices already benchmarked on v0.1.x) — and tap **START** once:
+3. Select **Run Community Benchmark (Recommended)** (full suite across ReARMed, ParaLLEl-N64, and armN64 including Vulkan on supported devices) — or **Run armN64 Vulkan Only (Delta)** (24 runs, ~6 min on Vulkan devices) / **Run armN64 Only (Delta Suite)** — and tap **START** once:
    - Any missing savestates are auto-generated deterministically (`states/` for Mupen/ParaLLEl, `states/armn64/` for armN64), then the benchmark starts automatically — no second confirmation needed.
    - Keep the device plugged in (or >50% battery) and leave it on a flat surface until the **Benchmark Complete!** screen appears.
    - Hold **MENU** anytime if you need to abort early.

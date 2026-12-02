@@ -341,7 +341,7 @@ execute_plan() {
 		ROM_LINE="$ROM_LINE ($((PF_RT - PF_RF)) skipped - still runnable)"
 	fi
 
-	if [ "$scope" = "tier" ] && [ "$target_id" = "armn64-only" ]; then
+	if [ "$scope" = "tier" ] && { [ "$target_id" = "armn64-only" ] || [ "$target_id" = "armn64-vk-only" ]; }; then
 		STATE_SUMMARY="armN64 ${PF_AF:-0}/${PF_ST:-?}"
 	else
 		STATE_SUMMARY="Mupen ${PF_SF:-0}/${PF_ST:-?} | armN64 ${PF_AF:-0}/${PF_ST:-?}"
@@ -452,7 +452,7 @@ execute_plan() {
 }
 
 pick_tier() {
-	"$BENCHCTL" list-tiers "$PROFILES_JSON" "$SUB_JSON" > "$SUB_TSV"
+	"$BENCHCTL" list-tiers "$PROFILES_JSON" "$SUB_JSON" "$PLATFORM" > "$SUB_TSV"
 	minui-list --disable-auto-sleep --file "$SUB_JSON" --format json --title "Select Benchmark Tier" --confirm-text "RUN" --write-location "$SUB_OUT" >/dev/null
 	[ $? -eq 0 ] && [ -f "$SUB_OUT" ] || return
 	SEL_NAME="$(cat "$SUB_OUT")"
@@ -461,7 +461,7 @@ pick_tier() {
 }
 
 pick_profile() {
-	"$BENCHCTL" list-profiles "$PROFILES_JSON" "$SUB_JSON" > "$SUB_TSV"
+	"$BENCHCTL" list-profiles "$PROFILES_JSON" "$SUB_JSON" "$PLATFORM" > "$SUB_TSV"
 	minui-list --disable-auto-sleep --file "$SUB_JSON" --format json --title "Select Single Profile" --confirm-text "RUN" --write-location "$SUB_OUT" >/dev/null
 	[ $? -eq 0 ] && [ -f "$SUB_OUT" ] || return
 	SEL_NAME="$(cat "$SUB_OUT")"
@@ -642,10 +642,24 @@ EOF
 	done
 }
 
+has_vulkan_support() {
+	case "$PLATFORM" in
+		tg5040|tg5050) ;;
+		*) return 1 ;;
+	esac
+	[ -e /usr/lib/libvulkan.so.1 ] || [ -e /usr/lib/libvulkan.so ] || [ -e /lib/libvulkan.so.1 ]
+}
+
 while true; do
-	cat > "$MENU_JSON" <<EOF
+	if has_vulkan_support; then
+		cat > "$MENU_JSON" <<EOF
+["Run Community Benchmark (Recommended)","Run armN64 Vulkan Only (Delta)","Run armN64 Only (Delta Suite)","Custom Benchmark...","Check Setup","View Last Summary","Tools & Advanced...","Exit"]
+EOF
+	else
+		cat > "$MENU_JSON" <<EOF
 ["Run Community Benchmark (Recommended)","Run armN64 Only (Delta Suite)","Custom Benchmark...","Check Setup","View Last Summary","Tools & Advanced...","Exit"]
 EOF
+	fi
 	rm -f "$CHOICE_OUT"
 	minui-list --disable-auto-sleep --file "$MENU_JSON" --format json --title "N64 Benchmark ($PLATFORM)" --confirm-text "SELECT" --write-location "$CHOICE_OUT" >/dev/null
 	RC=$?
@@ -657,6 +671,9 @@ EOF
 	case "$CHOICE" in
 		"Run Community Benchmark (Recommended)")
 			execute_plan "tier" "community-standard" "Community Standard (240p+480p)" "both"
+			;;
+		"Run armN64 Vulkan Only (Delta)")
+			execute_plan "tier" "armn64-vk-only" "armN64 Vulkan Only (240p+480p)" "both"
 			;;
 		"Run armN64 Only (Delta Suite)")
 			execute_plan "tier" "armn64-only" "armN64 Only (240p+480p)" "both"

@@ -706,10 +706,49 @@ static void sha256_cached(ShaCacheEntry *cache, int *cache_count, const char *pa
 	}
 }
 
-static int cmd_list_tiers(const char *profiles_path, const char *out_path) {
+static JsonVal *find_profile_by_id(const JsonVal *profiles_arr, const char *id);
+
+static int vulkan_driver_present(void) {
+	static const char *paths[] = {
+		"/usr/lib/libvulkan.so.1",
+		"/usr/lib/libvulkan.so",
+		"/lib/libvulkan.so.1",
+		"/usr/lib64/libvulkan.so.1",
+		"/usr/lib/aarch64-linux-gnu/libvulkan.so.1"
+	};
+	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		if (file_exists(paths[i])) return 1;
+	}
+	return 0;
+}
+
+static int profile_supported_on_platform(const JsonVal *pr, const char *platform) {
+	if (!pr) return 0;
+	if (platform && platform[0]) {
+		JsonVal *plats = json_get(pr, "platforms");
+		if (plats && plats->type == JSON_ARR && plats->count > 0) {
+			int matched = 0;
+			for (size_t i = 0; i < plats->count; i++) {
+				if (plats->items[i]->type == JSON_STR && strcmp(plats->items[i]->str, platform) == 0) {
+					matched = 1;
+					break;
+				}
+			}
+			if (!matched) return 0;
+		}
+	}
+	JsonVal *req_vk = json_get(pr, "requires_vulkan");
+	if (req_vk && req_vk->type == JSON_BOOL && req_vk->boolean) {
+		if (!vulkan_driver_present()) return 0;
+	}
+	return 1;
+}
+
+static int cmd_list_tiers(const char *profiles_path, const char *out_path, const char *platform) {
 	JsonVal *root = json_load_file(profiles_path);
 	if (!root) { fprintf(stderr, "Failed to load %s\n", profiles_path); return 1; }
 	JsonVal *tiers = json_get(root, "tiers");
+	JsonVal *profiles = json_get(root, "profiles");
 	FILE *fp = fopen(out_path, "w");
 	if (!fp) { json_free(root); return 1; }
 
@@ -718,6 +757,22 @@ static int cmd_list_tiers(const char *profiles_path, const char *out_path) {
 	if (tiers && tiers->type == JSON_ARR) {
 		for (size_t i = 0; i < tiers->count; i++) {
 			JsonVal *t = tiers->items[i];
+			if (platform && platform[0]) {
+				JsonVal *pids = json_get(t, "profiles");
+				int supported = 0;
+				if (pids && pids->type == JSON_ARR) {
+					for (size_t j = 0; j < pids->count; j++) {
+						if (pids->items[j]->type == JSON_STR) {
+							JsonVal *pr = find_profile_by_id(profiles, pids->items[j]->str);
+							if (profile_supported_on_platform(pr, platform)) {
+								supported = 1;
+								break;
+							}
+						}
+					}
+				}
+				if (!supported) continue;
+			}
 			const char *id = json_str(t, "id", "");
 			const char *name = json_str(t, "name", id);
 			if (!first) fputc(',', fp);
@@ -732,7 +787,7 @@ static int cmd_list_tiers(const char *profiles_path, const char *out_path) {
 	return 0;
 }
 
-static int cmd_list_profiles(const char *profiles_path, const char *out_path) {
+static int cmd_list_profiles(const char *profiles_path, const char *out_path, const char *platform) {
 	JsonVal *root = json_load_file(profiles_path);
 	if (!root) return 1;
 	JsonVal *profiles = json_get(root, "profiles");
@@ -744,6 +799,9 @@ static int cmd_list_profiles(const char *profiles_path, const char *out_path) {
 	if (profiles && profiles->type == JSON_ARR) {
 		for (size_t i = 0; i < profiles->count; i++) {
 			JsonVal *pr = profiles->items[i];
+			if (platform && platform[0] && !profile_supported_on_platform(pr, platform)) {
+				continue;
+			}
 			const char *id = json_str(pr, "id", "");
 			const char *label = json_str(pr, "label", id);
 			if (!first) fputc(',', fp);
@@ -1125,6 +1183,7 @@ static int cmd_plan(int argc, char **argv) {
 
 			for (int pi = 0; pi < sel_profile_count; pi++) {
 				JsonVal *pr = sel_profiles[pi];
+				if (!profile_supported_on_platform(pr, platform)) continue;
 				const char *pid = json_str(pr, "id", "");
 				const char *plabel = json_str(pr, "label", pid);
 				const char *core_file = json_str(pr, "core", "");
@@ -2050,9 +2109,9 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	if (strcmp(argv[1], "list-tiers") == 0 && argc >= 4)
-		return cmd_list_tiers(argv[2], argv[3]);
+		return cmd_list_tiers(argv[2], argv[3], argc >= 5 ? argv[4] : NULL);
 	if (strcmp(argv[1], "list-profiles") == 0 && argc >= 4)
-		return cmd_list_profiles(argv[2], argv[3]);
+		return cmd_list_profiles(argv[2], argv[3], argc >= 5 ? argv[4] : NULL);
 	if (strcmp(argv[1], "list-scenarios") == 0 && argc >= 5)
 		return cmd_list_scenarios(argv[2], argv[3], argv[4]);
 	if (strcmp(argv[1], "preflight") == 0 && argc >= 4)

@@ -8,8 +8,8 @@
   "tiers": [
     {
       "id": "community-standard",
-      "name": "Community Standard (13 Profiles, 240p+480p)",
-      "description": "Standardized comparison of ReARMed, ParaLLEl-N64, and armN64 across all renderers at 320x240 and 640x480 (recommended for full submissions).",
+      "name": "Community Standard (240p+480p, All Cores)",
+      "description": "Standardized comparison of ReARMed, ParaLLEl-N64, and armN64 (GL, CPU, plus Vulkan on supported GPUs) at 320x240 and 640x480.",
       "profiles": [
         "rearmed-gles2n64-240p",
         "rearmed-rice-240p",
@@ -17,29 +17,42 @@
         "parallel-rice-240p",
         "parallel-glide64-240p",
         "armn64-gl-240p",
+        "armn64-vk-240p",
         "armn64-cpu-240p",
         "rearmed-gles2n64-480p",
         "rearmed-rice-480p",
         "rearmed-glide64-480p",
         "parallel-rice-480p",
         "parallel-glide64-480p",
-        "armn64-gl-480p"
+        "armn64-gl-480p",
+        "armn64-vk-480p"
       ]
     },
     {
       "id": "armn64-only",
-      "name": "armN64 Only (3 Profiles, 240p+480p)",
-      "description": "Run only armN64 (GL 240p, GL 480p, CPU 240p) to add armN64 numbers to devices already benchmarked on ReARMed and ParaLLEl-N64.",
+      "name": "armN64 Only (GL + Vulkan + CPU, 240p+480p)",
+      "description": "Run only armN64 (GL 240p/480p, CPU 240p, plus Vulkan 240p/480p on supported GPUs) to add armN64 numbers to already-benchmarked devices.",
       "profiles": [
         "armn64-gl-240p",
         "armn64-gl-480p",
+        "armn64-vk-240p",
+        "armn64-vk-480p",
         "armn64-cpu-240p"
       ]
     },
     {
+      "id": "armn64-vk-only",
+      "name": "armN64 Vulkan Only (2 Profiles, 240p+480p)",
+      "description": "Run only armN64 Vulkan (240p + 480p) on Vulkan-capable handhelds to append Vulkan numbers to existing v0.2.0 results.",
+      "profiles": [
+        "armn64-vk-240p",
+        "armn64-vk-480p"
+      ]
+    },
+    {
       "id": "quick-240p",
-      "name": "Quick 320x240 (7 Profiles)",
-      "description": "Compare ReARMed, ParaLLEl-N64, and armN64 (GL + CPU) at native 320x240.",
+      "name": "Quick 320x240 (All Cores)",
+      "description": "Compare ReARMed, ParaLLEl-N64, and armN64 (GL, CPU, plus Vulkan where supported) at native 320x240.",
       "profiles": [
         "rearmed-gles2n64-240p",
         "rearmed-rice-240p",
@@ -47,20 +60,22 @@
         "parallel-rice-240p",
         "parallel-glide64-240p",
         "armn64-gl-240p",
+        "armn64-vk-240p",
         "armn64-cpu-240p"
       ]
     },
     {
       "id": "hires-480p",
-      "name": "Hi-Res 640x480 (6 Profiles)",
-      "description": "Compare ReARMed, ParaLLEl-N64, and armN64 GL across all renderers at 640x480.",
+      "name": "Hi-Res 640x480 (All Cores)",
+      "description": "Compare ReARMed, ParaLLEl-N64, and armN64 (GL + Vulkan where supported) across all renderers at 640x480.",
       "profiles": [
         "rearmed-gles2n64-480p",
         "rearmed-rice-480p",
         "rearmed-glide64-480p",
         "parallel-rice-480p",
         "parallel-glide64-480p",
-        "armn64-gl-480p"
+        "armn64-gl-480p",
+        "armn64-vk-480p"
       ]
     },
     {
@@ -377,6 +392,54 @@
         "minarch_rewind_enable": "Off",
         "armn64_accuracy": "fle",
         "armn64_renderer": "gl",
+        "armn64_resolution": "2",
+        "armn64_crop_overscan": "enabled",
+        "armn64_gl_shaders": "fast",
+        "armn64_gl_fb_effects": "fast",
+        "armn64_gl_precompile": "enabled",
+        "armn64_rsp_thread": "disabled",
+        "armn64_frameskip": "disabled"
+      }
+    },
+    {
+      "id": "armn64-vk-240p",
+      "label": "armN64 · Vulkan · 320x240",
+      "core": "armn64_libretro.so",
+      "state_subdir": "armn64",
+      "renderer": "vulkan",
+      "resolution": "320x240",
+      "platforms": ["tg5040", "tg5050"],
+      "requires_vulkan": true,
+      "options": {
+        "minarch_cpu_speed": "Performance",
+        "minarch_sync_reference": "Auto",
+        "minarch_rewind_enable": "Off",
+        "armn64_accuracy": "fle",
+        "armn64_renderer": "vulkan",
+        "armn64_resolution": "1",
+        "armn64_crop_overscan": "enabled",
+        "armn64_gl_shaders": "fast",
+        "armn64_gl_fb_effects": "fast",
+        "armn64_gl_precompile": "enabled",
+        "armn64_rsp_thread": "disabled",
+        "armn64_frameskip": "disabled"
+      }
+    },
+    {
+      "id": "armn64-vk-480p",
+      "label": "armN64 · Vulkan · 640x480",
+      "core": "armn64_libretro.so",
+      "state_subdir": "armn64",
+      "renderer": "vulkan",
+      "resolution": "640x480",
+      "platforms": ["tg5040", "tg5050"],
+      "requires_vulkan": true,
+      "options": {
+        "minarch_cpu_speed": "Performance",
+        "minarch_sync_reference": "Auto",
+        "minarch_rewind_enable": "Off",
+        "armn64_accuracy": "fle",
+        "armn64_renderer": "vulkan",
         "armn64_resolution": "2",
         "armn64_crop_overscan": "enabled",
         "armn64_gl_shaders": "fast",
