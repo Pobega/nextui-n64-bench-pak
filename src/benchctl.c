@@ -825,6 +825,39 @@ static void append_missing_item(char *buf, size_t buf_sz, const char *item) {
 	}
 }
 
+static void resolve_state_path_for_subdir(const char *pak_dir, const char *state_rel,
+                                          const char *state_subdir, char *out, size_t out_sz) {
+	if (!state_rel || !state_rel[0]) {
+		out[0] = '\0';
+		return;
+	}
+	if (!state_subdir || !state_subdir[0]) {
+		resolve_pak_path(pak_dir, state_rel, out, out_sz);
+		return;
+	}
+	const char *base = path_basename_ptr(state_rel);
+	const char *slash = strrchr(state_rel, '/');
+	if (slash && slash > state_rel) {
+		size_t dir_len = (size_t)(slash - state_rel);
+		if (state_rel[0] == '/') {
+			snprintf(out, out_sz, "%.*s/%s/%s", (int)dir_len, state_rel, state_subdir, base);
+		}
+		else {
+			snprintf(out, out_sz, "%s/%.*s/%s/%s", pak_dir, (int)dir_len, state_rel, state_subdir, base);
+		}
+	}
+	else {
+		snprintf(out, out_sz, "%s/states/%s/%s", pak_dir, state_subdir, base);
+	}
+}
+
+static void resolve_state_path_for_profile(const char *pak_dir, const JsonVal *sc,
+                                           const JsonVal *pr, char *out, size_t out_sz) {
+	const char *state_rel = json_str(sc, "state", "");
+	const char *state_subdir = pr ? json_str(pr, "state_subdir", "") : "";
+	resolve_state_path_for_subdir(pak_dir, state_rel, state_subdir, out, out_sz);
+}
+
 static int cmd_preflight(const char *scenarios_path, const char *pak_dir) {
 	JsonVal *root = json_load_file(scenarios_path);
 	if (!root) {
@@ -835,6 +868,7 @@ static int cmd_preflight(const char *scenarios_path, const char *pak_dir) {
 
 	int roms_found = 0, roms_total = 0;
 	int states_found = 0, states_total = 0;
+	int armn64_states_found = 0;
 	int recorded_inputs = 0;
 	char missing[1024] = {0};
 
@@ -845,7 +879,7 @@ static int cmd_preflight(const char *scenarios_path, const char *pak_dir) {
 			const char *rom_rel = json_str(sc, "rom", "");
 			const char *state_rel = json_str(sc, "state", "");
 
-			char rom_path[MAX_PATH_LEN], state_path[MAX_PATH_LEN], rec_path[MAX_PATH_LEN];
+			char rom_path[MAX_PATH_LEN], state_path[MAX_PATH_LEN], arm_state_path[MAX_PATH_LEN], rec_path[MAX_PATH_LEN];
 			roms_total++;
 			if (resolve_rom_path(pak_dir, rom_rel, rom_path, sizeof(rom_path))) {
 				roms_found++;
@@ -867,6 +901,10 @@ static int cmd_preflight(const char *scenarios_path, const char *pak_dir) {
 					snprintf(tag, sizeof(tag), "%s:state", sid);
 					append_missing_item(missing, sizeof(missing), tag);
 				}
+				resolve_state_path_for_subdir(pak_dir, state_rel, "armn64", arm_state_path, sizeof(arm_state_path));
+				if (file_exists(arm_state_path)) {
+					armn64_states_found++;
+				}
 			}
 
 			if (has_recorded_input(pak_dir, sid, rec_path, sizeof(rec_path))) {
@@ -884,6 +922,7 @@ static int cmd_preflight(const char *scenarios_path, const char *pak_dir) {
 	printf("ROMS_TOTAL=%d\n", roms_total);
 	printf("STATES_FOUND=%d\n", states_found);
 	printf("STATES_TOTAL=%d\n", states_total);
+	printf("ARMN64_STATES_FOUND=%d\n", armn64_states_found);
 	printf("RECORDED_INPUTS=%d\n", recorded_inputs);
 	printf("BATTERY_PCT=%d\n", battery_pct);
 	printf("SOC_MODEL=%s\n", soc_model);
@@ -925,12 +964,59 @@ static void write_profile_cfg(const JsonVal *profile, const char *out_cfg_path) 
 
 static void write_genstate_cfg(const JsonVal *profile, const char *out_cfg_path) {
 	write_profile_cfg(profile, out_cfg_path);
+	const char *core_file = json_str(profile, "core", "");
+	if (strstr(core_file, "armn64") != NULL) return;
 	JsonVal *opts = json_get(profile, "options");
 	if (opts && json_get(opts, "parallel-n64-dpad-to-analog")) return;
 	FILE *fp = fopen(out_cfg_path, "a");
 	if (!fp) return;
 	fprintf(fp, "parallel-n64-dpad-to-analog = disabled\n");
 	fclose(fp);
+}
+
+static int select_profiles_for_scope(const JsonVal *proot, const char *scope, const char *target_id,
+                                     JsonVal **out_profiles, int max_profiles) {
+	JsonVal *profiles_arr = json_get(proot, "profiles");
+	JsonVal *tiers_arr = json_get(proot, "tiers");
+	int count = 0;
+
+	if (scope && strcmp(scope, "tier") == 0 && tiers_arr && tiers_arr->type == JSON_ARR) {
+		for (size_t i = 0; i < tiers_arr->count; i++) {
+			if (strcmp(json_str(tiers_arr->items[i], "id", ""), target_id ? target_id : "") == 0) {
+				JsonVal *pids = json_get(tiers_arr->items[i], "profiles");
+				if (pids && pids->type == JSON_ARR) {
+					for (size_t j = 0; j < pids->count && count < max_profiles; j++) {
+						if (pids->items[j]->type == JSON_STR) {
+							JsonVal *p = find_profile_by_id(profiles_arr, pids->items[j]->str);
+							if (p) out_profiles[count++] = p;
+						}
+					}
+				}
+				break;
+			}
+		}
+	}
+	else if (scope && strcmp(scope, "profile") == 0) {
+		JsonVal *p = find_profile_by_id(profiles_arr, target_id ? target_id : "");
+		if (p && count < max_profiles) out_profiles[count++] = p;
+	}
+	else if (scope && strcmp(scope, "scenario") == 0 && tiers_arr && tiers_arr->type == JSON_ARR && tiers_arr->count > 0) {
+		JsonVal *pids = json_get(tiers_arr->items[0], "profiles");
+		if (pids && pids->type == JSON_ARR) {
+			for (size_t j = 0; j < pids->count && count < max_profiles; j++) {
+				if (pids->items[j]->type == JSON_STR) {
+					JsonVal *p = find_profile_by_id(profiles_arr, pids->items[j]->str);
+					if (p) out_profiles[count++] = p;
+				}
+			}
+		}
+	}
+	else if (profiles_arr && profiles_arr->type == JSON_ARR) {
+		for (size_t i = 0; i < profiles_arr->count && count < max_profiles; i++) {
+			out_profiles[count++] = profiles_arr->items[i];
+		}
+	}
+	return count;
 }
 
 static void write_input_array_file(const JsonVal *inputs, const char *out_input_path) {
@@ -995,52 +1081,10 @@ static int cmd_plan(int argc, char **argv) {
 	int def_paced = (int)json_num(defaults, "paced_seconds", 15);
 	int def_uncapped = (int)json_num(defaults, "uncapped_seconds", 8);
 
-	JsonVal *profiles_arr = json_get(proot, "profiles");
-	JsonVal *tiers_arr = json_get(proot, "tiers");
 	JsonVal *scens_arr = json_get(sroot, "scenarios");
 
 	JsonVal *sel_profiles[MAX_PROFILES];
-	int sel_profile_count = 0;
-
-	if (strcmp(scope, "tier") == 0 && tiers_arr && tiers_arr->type == JSON_ARR) {
-		for (size_t i = 0; i < tiers_arr->count; i++) {
-			if (strcmp(json_str(tiers_arr->items[i], "id", ""), target_id) == 0) {
-				JsonVal *pids = json_get(tiers_arr->items[i], "profiles");
-				if (pids && pids->type == JSON_ARR) {
-					for (size_t j = 0; j < pids->count && sel_profile_count < MAX_PROFILES; j++) {
-						if (pids->items[j]->type == JSON_STR) {
-							JsonVal *p = find_profile_by_id(profiles_arr, pids->items[j]->str);
-							if (p) sel_profiles[sel_profile_count++] = p;
-						}
-					}
-				}
-				break;
-			}
-		}
-	}
-	else if (strcmp(scope, "profile") == 0) {
-		JsonVal *p = find_profile_by_id(profiles_arr, target_id);
-		if (p) sel_profiles[sel_profile_count++] = p;
-	}
-	else {
-		/* scenario or all: default to quick-240p tier for single scenario, or all profiles for 'all' */
-		if (strcmp(scope, "scenario") == 0 && tiers_arr && tiers_arr->type == JSON_ARR && tiers_arr->count > 0) {
-			JsonVal *pids = json_get(tiers_arr->items[0], "profiles");
-			if (pids && pids->type == JSON_ARR) {
-				for (size_t j = 0; j < pids->count && sel_profile_count < MAX_PROFILES; j++) {
-					if (pids->items[j]->type == JSON_STR) {
-						JsonVal *p = find_profile_by_id(profiles_arr, pids->items[j]->str);
-						if (p) sel_profiles[sel_profile_count++] = p;
-					}
-				}
-			}
-		}
-		else if (profiles_arr && profiles_arr->type == JSON_ARR) {
-			for (size_t i = 0; i < profiles_arr->count && sel_profile_count < MAX_PROFILES; i++) {
-				sel_profiles[sel_profile_count++] = profiles_arr->items[i];
-			}
-		}
-	}
+	int sel_profile_count = select_profiles_for_scope(proot, scope, target_id, sel_profiles, MAX_PROFILES);
 
 	FILE *plan = fopen(out_plan, "w");
 	if (!plan) { json_free(proot); json_free(sroot); return 1; }
@@ -1060,11 +1104,9 @@ static int cmd_plan(int argc, char **argv) {
 			if (strcmp(scope, "scenario") == 0 && strcmp(sid, target_id) != 0) continue;
 
 			const char *sname = json_str(sc, "name", sid);
-			char rom_path[MAX_PATH_LEN], state_path[MAX_PATH_LEN];
+			char rom_path[MAX_PATH_LEN];
 			int rom_ok = resolve_rom_path(pak_dir, json_str(sc, "rom", ""), rom_path, sizeof(rom_path));
-			resolve_pak_path(pak_dir, json_str(sc, "state", ""), state_path, sizeof(state_path));
-
-			if (!rom_ok || (state_path[0] && !file_exists(state_path))) {
+			if (!rom_ok) {
 				skipped_missing++;
 				continue;
 			}
@@ -1079,6 +1121,7 @@ static int cmd_plan(int argc, char **argv) {
 			int paced_s = (int)json_num(sc, "paced_seconds", def_paced);
 			int uncapped_s = (int)json_num(sc, "uncapped_seconds", def_uncapped);
 			int target_fps = (int)json_num(sc, "target_game_fps", 30);
+			int scen_missing_state = 0;
 
 			for (int pi = 0; pi < sel_profile_count; pi++) {
 				JsonVal *pr = sel_profiles[pi];
@@ -1091,6 +1134,13 @@ static int cmd_plan(int argc, char **argv) {
 				char core_path[MAX_PATH_LEN];
 				snprintf(core_path, sizeof(core_path), "%s/cores/%s/%s", pak_dir, platform, core_file);
 				if (!file_exists(core_path)) continue;
+
+				char state_path[MAX_PATH_LEN];
+				resolve_state_path_for_profile(pak_dir, sc, pr, state_path, sizeof(state_path));
+				if (state_path[0] && !file_exists(state_path)) {
+					scen_missing_state = 1;
+					continue;
+				}
 
 				char cfg_file[MAX_PATH_LEN];
 				snprintf(cfg_file, sizeof(cfg_file), "%s/cfg_%s.cfg", work_dir, pid);
@@ -1107,6 +1157,9 @@ static int cmd_plan(int argc, char **argv) {
 						rom_path, state_path, warmup, dur, target_fps, cfg_file, input_file);
 					run_count++;
 				}
+			}
+			if (scen_missing_state) {
+				skipped_missing++;
 			}
 		}
 	}
@@ -1260,9 +1313,22 @@ static int cmd_record_plan(int argc, char **argv) {
 	return 0;
 }
 
+static JsonVal *find_genstate_profile_for_subdir(const JsonVal *profiles_arr, const char *subdir) {
+	if (!profiles_arr || profiles_arr->type != JSON_ARR) return NULL;
+	if (!subdir || !subdir[0]) {
+		JsonVal *def = find_profile_by_id(profiles_arr, "rearmed-rice-240p");
+		if (def) return def;
+	}
+	for (size_t i = 0; i < profiles_arr->count; i++) {
+		const char *ps = json_str(profiles_arr->items[i], "state_subdir", "");
+		if (strcmp(ps, subdir ? subdir : "") == 0) return profiles_arr->items[i];
+	}
+	return NULL;
+}
+
 static int cmd_genstate_plan(int argc, char **argv) {
 	if (argc < 8) {
-		fprintf(stderr, "Usage: benchctl genstate-plan <profiles.json> <scenarios.json> <pak_dir> <platform> <target> <work_dir> [out_plan.tsv]\n");
+		fprintf(stderr, "Usage: benchctl genstate-plan <profiles.json> <scenarios.json> <pak_dir> <platform> <target> <work_dir> [out_plan.tsv] [scope] [target_id]\n");
 		return 1;
 	}
 	const char *profiles_path = argv[2];
@@ -1272,6 +1338,8 @@ static int cmd_genstate_plan(int argc, char **argv) {
 	const char *target = argv[6];
 	const char *work_dir = argv[7];
 	const char *out_plan = (argc >= 9) ? argv[8] : NULL;
+	const char *scope = (argc >= 10) ? argv[9] : "all";
+	const char *scope_target = (argc >= 11) ? argv[10] : "all";
 
 	JsonVal *proot = json_load_file(profiles_path);
 	JsonVal *sroot = json_load_file(scenarios_path);
@@ -1282,28 +1350,24 @@ static int cmd_genstate_plan(int argc, char **argv) {
 	}
 
 	JsonVal *profiles_arr = json_get(proot, "profiles");
-	JsonVal *pr = find_profile_by_id(profiles_arr, "rearmed-rice-240p");
-	if (!pr && profiles_arr && profiles_arr->type == JSON_ARR && profiles_arr->count > 0) {
-		pr = profiles_arr->items[0];
-	}
-	if (!pr) {
-		fprintf(stderr, "No genstate profile found in %s\n", profiles_path);
-		json_free(proot); json_free(sroot);
-		return 1;
-	}
+	JsonVal *sel_profiles[MAX_PROFILES];
+	int sel_count = select_profiles_for_scope(proot, scope, scope_target, sel_profiles, MAX_PROFILES);
 
-	const char *core_file = json_str(pr, "core", "");
-	char core_path[MAX_PATH_LEN];
-	snprintf(core_path, sizeof(core_path), "%s/cores/%s/%s", pak_dir, platform, core_file);
-	if (!file_exists(core_path)) {
-		fprintf(stderr, "Missing core for genstate: %s\n", core_path);
-		json_free(proot); json_free(sroot);
-		return 1;
+	const char *subdirs[MAX_TIERS];
+	int subdir_count = 0;
+	for (int i = 0; i < sel_count; i++) {
+		const char *sd = json_str(sel_profiles[i], "state_subdir", "");
+		int seen = 0;
+		for (int j = 0; j < subdir_count; j++) {
+			if (strcmp(subdirs[j], sd) == 0) { seen = 1; break; }
+		}
+		if (!seen && subdir_count < MAX_TIERS) {
+			subdirs[subdir_count++] = sd;
+		}
 	}
-
-	char cfg_file[MAX_PATH_LEN];
-	snprintf(cfg_file, sizeof(cfg_file), "%s/cfg_genstate.cfg", work_dir);
-	write_genstate_cfg(pr, cfg_file);
+	if (subdir_count == 0) {
+		subdirs[subdir_count++] = "";
+	}
 
 	FILE *plan_fp = stdout;
 	if (out_plan) {
@@ -1320,9 +1384,30 @@ static int cmd_genstate_plan(int argc, char **argv) {
 	int planned = 0;
 	int skipped_no_rom = 0;
 	int skipped_no_frame = 0;
+	int usable_families = 0;
 
 	JsonVal *scens_arr = json_get(sroot, "scenarios");
-	if (scens_arr && scens_arr->type == JSON_ARR) {
+	for (int fi = 0; fi < subdir_count; fi++) {
+		const char *sd = subdirs[fi];
+		JsonVal *pr = find_genstate_profile_for_subdir(profiles_arr, sd);
+		if (!pr) continue;
+
+		const char *core_file = json_str(pr, "core", "");
+		char core_path[MAX_PATH_LEN];
+		snprintf(core_path, sizeof(core_path), "%s/cores/%s/%s", pak_dir, platform, core_file);
+		if (!file_exists(core_path)) continue;
+		usable_families++;
+
+		char cfg_file[MAX_PATH_LEN];
+		if (sd[0]) {
+			snprintf(cfg_file, sizeof(cfg_file), "%s/cfg_genstate_%s.cfg", work_dir, sd);
+		}
+		else {
+			snprintf(cfg_file, sizeof(cfg_file), "%s/cfg_genstate.cfg", work_dir);
+		}
+		write_genstate_cfg(pr, cfg_file);
+
+		if (!scens_arr || scens_arr->type != JSON_ARR) continue;
 		for (size_t i = 0; i < scens_arr->count; i++) {
 			JsonVal *sc = scens_arr->items[i];
 			const char *sid = json_str(sc, "id", "");
@@ -1336,7 +1421,10 @@ static int cmd_genstate_plan(int argc, char **argv) {
 			int rom_ok = resolve_rom_path(pak_dir, json_str(sc, "rom", ""), rom_path, sizeof(rom_path));
 			const char *state_rel = json_str(sc, "state", "");
 			if (state_rel[0]) {
-				resolve_pak_path(pak_dir, state_rel, state_path, sizeof(state_path));
+				resolve_state_path_for_subdir(pak_dir, state_rel, sd, state_path, sizeof(state_path));
+			}
+			else if (sd[0]) {
+				snprintf(state_path, sizeof(state_path), "%s/states/%s/%s.st0", pak_dir, sd, sid);
 			}
 			else {
 				snprintf(state_path, sizeof(state_path), "%s/states/%s.st0", pak_dir, sid);
@@ -1367,10 +1455,26 @@ static int cmd_genstate_plan(int argc, char **argv) {
 				write_input_array_file(boot_inputs, boot_input_file);
 			}
 
+			char label[MAX_STR_LEN];
+			if (sd[0]) {
+				snprintf(label, sizeof(label), "%s (%s)", sid, sd);
+			}
+			else {
+				snprintf(label, sizeof(label), "%s", sid);
+			}
+
 			fprintf(plan_fp, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
-				sid, sname, core_path, rom_path, state_path, capture_frame, cfg_file, boot_input_file);
+				label, sname, core_path, rom_path, state_path, capture_frame, cfg_file, boot_input_file);
 			planned++;
 		}
+	}
+
+	if (usable_families == 0) {
+		fprintf(stderr, "Missing core binaries for genstate in %s/cores/%s\n", pak_dir, platform);
+		if (out_plan) fclose(plan_fp);
+		json_free(proot);
+		json_free(sroot);
+		return 1;
 	}
 
 	if (out_plan) {

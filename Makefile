@@ -9,6 +9,7 @@ NEXTUI_COMMIT ?= 32626b02d9f95d7cc377cabc858d94ff713ff416
 
 REARMED_PAK_DIR ?= /var/home/pobega/Code/nextui-mupen64plus-rearmed-pak
 PARALLEL_PAK_DIR ?= /var/home/pobega/Code/nextui-parallel-n64-pak
+ARMN64_PAK_DIR ?= /var/home/pobega/Code/nextui-armn64-pak
 
 CONTAINER_RUNTIME ?= $(shell command -v docker 2>/dev/null || command -v podman 2>/dev/null || (command -v flatpak-spawn >/dev/null 2>&1 && echo "flatpak-spawn --host podman"))
 ifeq (,$(CONTAINER_RUNTIME))
@@ -151,6 +152,10 @@ cores-$(1):
 		fi; \
 		cp "$(PARALLEL_PAK_DIR)/build/cores/$(1)/parallel_n64_libretro.so" "$(CORES_DIR)/$(1)/"; \
 	fi
+	@if [ ! -f "$(ARMN64_PAK_DIR)/build/cores/$(1)/armn64_libretro.so" ]; then \
+		$(MAKE) -C $(ARMN64_PAK_DIR) PLATFORMS="$(1)" build-$(1); \
+	fi
+	@cp "$(ARMN64_PAK_DIR)/build/cores/$(1)/armn64_libretro.so" "$(CORES_DIR)/$(1)/"
 	@chmod 0755 $(CORES_DIR)/$(1)/*.so
 endef
 
@@ -198,11 +203,11 @@ package:
 
 states-pack:
 	@mkdir -p $(DIST_DIR)
-	@if ! ls states/*.st0 >/dev/null 2>&1; then \
+	@if ! ls states/*.st0 states/*/*.st0 >/dev/null 2>&1; then \
 		echo "No local states/*.st0 found; skipping n64bench-states.tar.gz."; \
 	else \
 		rm -f $(DIST_DIR)/n64bench-states.tar.gz; \
-		tar -czf $(DIST_DIR)/n64bench-states.tar.gz states/*.st0; \
+		tar -czf $(DIST_DIR)/n64bench-states.tar.gz $$(find states -name '*.st0' | sort); \
 		echo "Successfully packed $(DIST_DIR)/n64bench-states.tar.gz"; \
 	fi
 

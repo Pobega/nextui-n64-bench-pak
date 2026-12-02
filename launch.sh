@@ -59,7 +59,7 @@ confirm_msg() {
 
 unpack_savestates() {
 	unpacked=0
-	for gz in "$PAK_DIR/states/"*.st0.gz; do
+	for gz in "$PAK_DIR/states/"*.st0.gz "$PAK_DIR/states/"*/*.st0.gz; do
 		[ -f "$gz" ] || continue
 		st="${gz%.gz}"
 		if [ ! -f "$st" ]; then
@@ -194,6 +194,7 @@ run_preflight_check() {
 	r_total="$(preflight_field "$pf_out" "ROMS_TOTAL")"
 	s_found="$(preflight_field "$pf_out" "STATES_FOUND")"
 	s_total="$(preflight_field "$pf_out" "STATES_TOTAL")"
+	a_found="$(preflight_field "$pf_out" "ARMN64_STATES_FOUND")"
 	bat_pct="$(preflight_field "$pf_out" "BATTERY_PCT")"
 	soc_mod="$(preflight_field "$pf_out" "SOC_MODEL")"
 	next_ver="$(preflight_field "$pf_out" "NEXTUI_VERSION")"
@@ -207,8 +208,9 @@ run_preflight_check() {
 	r_total="${r_total:-0}"
 	s_found="${s_found:-0}"
 	s_total="${s_total:-0}"
+	a_found="${a_found:-0}"
 
-	if [ "$s_found" -lt "$r_found" ] 2>/dev/null; then
+	if [ "$s_found" -lt "$r_found" ] 2>/dev/null || [ "$a_found" -lt "$r_found" ] 2>/dev/null; then
 		state_note=" (missing states auto-generate)"
 	else
 		state_note=""
@@ -219,7 +221,7 @@ run_preflight_check() {
 		rom_note=" ($((r_total - r_found)) skipped - still runnable)"
 	fi
 
-	PF_MSG="Device: $DEV_TAG ($PLATFORM)\nSoC: ${soc_mod:-unknown}\nNextUI: ${next_ver:-unknown} | Pak v${PAK_VERSION}\nROMs: ${r_found}/${r_total}${rom_note}\nStates: ${s_found}/${s_total}${state_note}\n$bat_line"
+	PF_MSG="Device: $DEV_TAG ($PLATFORM)\nSoC: ${soc_mod:-unknown}\nNextUI: ${next_ver:-unknown} | Pak v${PAK_VERSION}\nROMs: ${r_found}/${r_total}${rom_note}\nStates: Mupen ${s_found}/${s_total} | armN64 ${a_found}/${s_total}${state_note}\n$bat_line"
 	if [ -n "$missing_roms" ]; then
 		PF_MSG="$PF_MSG\nMissing ROMs: $missing_roms"
 	fi
@@ -267,6 +269,7 @@ run_genstate_plan_tsv() {
 	while IFS="$TAB" read -r g_sid g_sname g_core g_rom g_state g_frame g_cfg g_inputs; do
 		[ -n "$g_sid" ] || continue
 		rm -f "$GEN_META"
+		mkdir -p "$(dirname "$g_state")"
 		echo "=== Generating savestate: $g_sid (frame=$g_frame) ==="
 		BENCH_ENABLE=1 \
 		BENCH_TAG="N64" \
@@ -302,6 +305,7 @@ execute_plan() {
 	PF_RT="$(preflight_field "$PF_OUT" "ROMS_TOTAL")"
 	PF_SF="$(preflight_field "$PF_OUT" "STATES_FOUND")"
 	PF_ST="$(preflight_field "$PF_OUT" "STATES_TOTAL")"
+	PF_AF="$(preflight_field "$PF_OUT" "ARMN64_STATES_FOUND")"
 	PF_BAT="$(preflight_field "$PF_OUT" "BATTERY_PCT")"
 	[ -z "$PF_BAT" ] && PF_BAT="$(read_battery_pct)"
 	BAT_LINE="$(format_battery_line "$PF_BAT")"
@@ -322,7 +326,7 @@ execute_plan() {
 		if [ "$scope" = "scenario" ] && [ "${TOTAL_RUNS:-0}" -eq 0 ]; then
 			gen_target="$target_id"
 		fi
-		GEN_INFO="$("$BENCHCTL" genstate-plan "$PROFILES_JSON" "$SCENARIOS_JSON" "$PAK_DIR" "$PLATFORM" "$gen_target" "$WORK_DIR" "$GEN_TSV" 2>/dev/null)"
+		GEN_INFO="$("$BENCHCTL" genstate-plan "$PROFILES_JSON" "$SCENARIOS_JSON" "$PAK_DIR" "$PLATFORM" "$gen_target" "$WORK_DIR" "$GEN_TSV" "$scope" "$target_id" 2>/dev/null)"
 		GEN_PLANNED="$(printf '%s\n' "$GEN_INFO" | sed -n 's/.*PLANNED=\([0-9]*\).*/\1/p')"
 		[ -n "$GEN_PLANNED" ] || GEN_PLANNED=0
 	fi
@@ -337,12 +341,18 @@ execute_plan() {
 		ROM_LINE="$ROM_LINE ($((PF_RT - PF_RF)) skipped - still runnable)"
 	fi
 
+	if [ "$scope" = "tier" ] && [ "$target_id" = "armn64-only" ]; then
+		STATE_SUMMARY="armN64 ${PF_AF:-0}/${PF_ST:-?}"
+	else
+		STATE_SUMMARY="Mupen ${PF_SF:-0}/${PF_ST:-?} | armN64 ${PF_AF:-0}/${PF_ST:-?}"
+	fi
+
 	if [ "$GEN_PLANNED" -gt 0 ]; then
-		STATE_LINE="States: ${PF_SF:-0}/${PF_ST:-?} (+$GEN_PLANNED will auto-generate)"
+		STATE_LINE="States: $STATE_SUMMARY (+$GEN_PLANNED will auto-generate)"
 		STEP_LINE="Auto-generates $GEN_PLANNED state(s) (~2 min), then runs benchmark automatically."
 	else
 		EST_MIN="$(estimate_run_minutes "$TOTAL_RUNS")"
-		STATE_LINE="States: ${PF_SF:-?}/${PF_ST:-?}"
+		STATE_LINE="States: $STATE_SUMMARY"
 		STEP_LINE="Runs: $TOTAL_RUNS (~${EST_MIN} min, mode: $active_mode)"
 	fi
 
@@ -492,7 +502,7 @@ generate_missing_states() {
 		return 0
 	fi
 
-	if ! confirm_msg "Generate $GEN_PLANNED missing savestate(s) automatically?\n\nDeterministic cold boot with bundled ReARMed.\nHold MENU anytime to abort."; then
+	if ! confirm_msg "Generate $GEN_PLANNED missing savestate(s) automatically?\n\nDeterministic cold boot with bundled core(s).\nHold MENU anytime to abort."; then
 		return 0
 	fi
 
@@ -634,7 +644,7 @@ EOF
 
 while true; do
 	cat > "$MENU_JSON" <<EOF
-["Run Community Benchmark (Recommended)","Custom Benchmark...","Check Setup","View Last Summary","Tools & Advanced...","Exit"]
+["Run Community Benchmark (Recommended)","Run armN64 Only (Delta Suite)","Custom Benchmark...","Check Setup","View Last Summary","Tools & Advanced...","Exit"]
 EOF
 	rm -f "$CHOICE_OUT"
 	minui-list --disable-auto-sleep --file "$MENU_JSON" --format json --title "N64 Benchmark ($PLATFORM)" --confirm-text "SELECT" --write-location "$CHOICE_OUT" >/dev/null
@@ -647,6 +657,9 @@ EOF
 	case "$CHOICE" in
 		"Run Community Benchmark (Recommended)")
 			execute_plan "tier" "community-standard" "Community Standard (240p+480p)" "both"
+			;;
+		"Run armN64 Only (Delta Suite)")
+			execute_plan "tier" "armn64-only" "armN64 Only (240p+480p)" "both"
 			;;
 		"Custom Benchmark...")
 			custom_benchmark_menu
