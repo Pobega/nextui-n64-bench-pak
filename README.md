@@ -6,10 +6,10 @@ Automated, repeatable Nintendo 64 performance benchmark suite for **NextUI** (`t
 
 `N64Bench` is built for **apples-to-apples N64 performance comparisons** across NextUI handhelds, libretro cores, renderers, and resolutions:
 
-- Compares **Mupen64Plus-ReARMed** and **ParaLLEl-N64** across `gles2n64`, `Rice`, and `Glide64` at both `320x240` and `640x480`.
+- Compares **Mupen64Plus-ReARMed**, **ParaLLEl-N64**, and **armN64** across `gles2n64`, `Rice`, `Glide64`, `armN64 GL`, and `armN64 CPU` at `320x240` and `640x480`.
 - Runs through NextUI's real MinArch GLES/HWR video & audio pipeline, measuring both **Paced (VSync ON)** smoothness (`VI/s`, `1% low`, missed VSyncs, frame-time percentiles) and **Uncapped (VSync OFF)** raw headroom (`speed %`).
 - Uses **6 zero-input built-in in-game attract demos** with **deterministic frame-accurate on-device savestate generation** — every device cold-boots your ROMs to the exact same emulated N64 frame and produces bit-identical savestates (verified by SHA-256), so **no savestates need to be shared** and there is zero input drift between cores.
-- **Time & power:** First-time auto-generation takes ~2 minutes total; the recommended **Community Standard** suite (10 profiles × 6 games × paced/uncapped = 120 runs) runs unattended in **~32–35 minutes**. Plug in a charger or start above 50% battery, and hold **MENU** anytime to abort cleanly.
+- **Time & power:** First-time auto-generation takes ~2–3 minutes; the **Community Standard** suite (13 profiles × 6 games × paced/uncapped = 156 runs) runs unattended in **~40–45 minutes**. Already benchmarked a device on v0.1.x? Use **Run armN64 Only (Delta Suite)** (3 profiles × 6 games × paced/uncapped = 36 runs, **~10 minutes**) to capture just the new `armN64` numbers. Plug in a charger or start above 50% battery, and hold **MENU** anytime to abort cleanly.
 
 ## Installing
 
@@ -48,8 +48,8 @@ Because deterministic savestate generation depends on exact game code and region
 
 1. Open **Tools → N64Bench** in NextUI.
 2. *(Optional)* Select **Check Setup** to confirm how many ROMs were detected (`6/6`), your SoC/NextUI version, and battery level. Missing savestates are normal on first launch (`will auto-generate`).
-3. Select **Run Community Benchmark (Recommended)** and tap **START** once:
-   - Any missing savestates are auto-generated deterministically (~2 min), then the full 120-run benchmark starts automatically — no second confirmation needed.
+3. Select **Run Community Benchmark (Recommended)** (full 156-run suite across ReARMed, ParaLLEl-N64, and armN64) — or **Run armN64 Only (Delta Suite)** (36 runs, ~10 min, ideal for devices already benchmarked on v0.1.x) — and tap **START** once:
+   - Any missing savestates are auto-generated deterministically (`states/` for Mupen/ParaLLEl, `states/armn64/` for armN64), then the benchmark starts automatically — no second confirmation needed.
    - Keep the device plugged in (or >50% battery) and leave it on a flat surface until the **Benchmark Complete!** screen appears.
    - Hold **MENU** anytime if you need to abort early.
 4. For smaller/targeted tests, use **Custom Benchmark...** (tiers, single profile, single game, or paced/uncapped mode). Use **Tools & Advanced...** for standalone savestate generation, re-bundling a result, or dev frame capture.
@@ -109,7 +109,7 @@ make release      # Builds minarch-bench.elf, benchctl, UI tools, cores, and dis
 make states-pack  # Packs local states/*.st0 into dist/n64bench-states.tar.gz (if present)
 ```
 
-Builds `minarch-bench.elf` (from NextUI `32626b02` + `patches/0001-minarch-benchmark.patch`) and bundles both `mupen64plus_rearmed_libretro.so` and `parallel_n64_libretro.so` for `tg5040`, `tg5050`, and `h700`.
+Builds `minarch-bench.elf` (from NextUI `32626b02` + `patches/0001-minarch-benchmark.patch`) and bundles `mupen64plus_rearmed_libretro.so`, `parallel_n64_libretro.so`, and `armn64_libretro.so` for `tg5040`, `tg5050`, and `h700`.
 
 ## A/B Patch Testing
 
